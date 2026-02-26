@@ -98,6 +98,7 @@ st.markdown("""
 # --- SOL MENÜ ---
 with st.sidebar:
     st.header("⚙️ Kontrol Paneli")
+    menu = st.radio("📂 Menü", ["İlanlar", "Favorilerim","Karşılaştır"])
     hedef_link = st.text_input("🔗 Sahibinden Linki:", placeholder="https://www.sahibinden.com/...")
     
     # 1. Başlat Butonu
@@ -146,8 +147,94 @@ with st.sidebar:
             st.rerun()
         except Exception as e:
             st.error(f"Hata oluştu: {e}")
+# =========================
+# FAVORİLER SAYFASI
+# =========================
 
-# --- ANA EKRAN ---
+if menu == "Favorilerim":
+
+    st.subheader("⭐ Favorilerim")
+
+    user_id = st.session_state.user[0]
+
+    conn = sqlite3.connect("emlak.db")
+
+    query = """
+        SELECT ilanlar.*
+        FROM ilanlar
+        JOIN favorites ON favorites.ilan_no = ilanlar.ilan_no
+        WHERE favorites.user_id = ?
+        ORDER BY ilanlar.tarih DESC
+    """
+
+    df = pd.read_sql(query, conn, params=(user_id,))
+    conn.close()
+
+    if df.empty:
+        st.info("Henüz favori ilan yok.")
+        st.stop()
+
+    for index, row in df.iterrows():
+
+        st.markdown(f"### {row['baslik']}")
+        st.markdown(f"💰 {row['fiyat']}")
+
+        if st.button(f"❌ Favoriden Kaldır ({row['ilan_no']})"):
+            database.favori_sil(user_id, row['ilan_no'])
+            st.rerun()
+
+        st.link_button("🔗 İlana Git", row['link'])
+
+        st.divider()
+
+    st.stop()
+# =========================
+# KARŞILAŞTIRMA SAYFASI
+# =========================
+
+if menu == "Karşılaştır":
+
+    st.subheader("📊 İlan Karşılaştır")
+
+    user_id = st.session_state.user[0]
+
+    conn = sqlite3.connect("emlak.db")
+
+    query = """
+        SELECT ilanlar.*
+        FROM ilanlar
+        JOIN favorites ON favorites.ilan_no = ilanlar.ilan_no
+        WHERE favorites.user_id = ?
+    """
+
+    df = pd.read_sql(query, conn, params=(user_id,))
+    conn.close()
+
+    if df.empty:
+        st.info("Karşılaştırmak için önce favori ekleyin.")
+        st.stop()
+
+    secilenler = st.multiselect(
+        "Karşılaştırmak istediğin ilanları seç",
+        df['ilan_no'],
+        format_func=lambda x: df[df['ilan_no']==x]['baslik'].values[0]
+    )
+
+    if len(secilenler) < 2:
+        st.warning("En az 2 ilan seçmelisin.")
+        st.stop()
+
+    secili_df = df[df['ilan_no'].isin(secilenler)]
+
+    st.markdown("### 📊 Karşılaştırma Tablosu")
+
+    karsilastirma = secili_df[
+        ['ilan_no', 'fiyat', 'm2', 'oda_sayisi', 'tarih']
+    ].set_index('ilan_no')
+
+    st.dataframe(karsilastirma.T, use_container_width=True)
+       
+# --- ANA EKRAN --- #
 st.subheader(f"📋 Veritabanındaki İlanlar")
 
 if not os.path.exists("emlak.db"):
@@ -185,16 +272,39 @@ if not df.empty:
             with col2:
                 st.markdown(f"### {row['baslik']}")
                 st.markdown(f"## 💰 {row['fiyat']}")
-                
+                       # m2 fiyat hesaplama
+                try:
+                   fiyat_sayi = int(str(row['fiyat']).replace(".", "").replace("TL", "").strip())
+                   m2 = float(row['m2'])
+
+                   m2_fiyat = fiyat_sayi / m2
+
+                   ortalama = df['fiyat'].str.replace(".", "").str.replace("TL", "").astype(int).mean() / df['m2'].astype(float).mean()
+
+                   if m2_fiyat < ortalama * 0.9:
+                        durum = "🔥 Uygun"
+                        renk = "green"
+                   elif m2_fiyat > ortalama * 1.1:
+                        durum = "⚠️ Pahalı"
+                        renk = "red"
+                   else:
+                        durum = "✅ Normal"
+                        renk = "orange"
+
+                   st.markdown(f"**m² Fiyat:** {int(m2_fiyat):,} TL")
+                   st.markdown(f"**Durum:** :{renk}[{durum}]")
+
+                except:
+                   st.write("m² hesaplanamadı")
                 # Metrikler
                 c1, c2, c3 = st.columns(3)
                 c1.metric("Metrekare", row['m2'])
                 c2.metric("Oda Sayısı", row['oda_sayisi'])
                 c3.metric("İlan No", row['ilan_no'])
                 if st.button(f"⭐ Favorilere Ekle ({row['ilan_no']})"):
-                 user_id = 1  # Şimdilik sabit kullanıcı (giriş sistemi bağlayınca değişecek)
-                 database.favori_ekle(user_id, row['ilan_no'])
-                 st.toast("Favorilere eklendi ⭐")
+                    user_id = st.session_state.user[0]
+                    database.favori_ekle(user_id, row['ilan_no'])
+                    st.toast("Favorilere eklendi ⭐")
                 # Buton ve Tarih
                 st.caption(f"📅 Tespit Tarihi: {row['tarih']}")
                 st.link_button("🔗 Sahibinden İlanına Git", row['link'])
